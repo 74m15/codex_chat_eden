@@ -185,8 +185,13 @@ async function addAttachments(files) {
 
 async function prepareModel(spec, download, chat) {
   const settings = { ...chat.settings };
-  await engine.run('prepare', { spec, settings, download }, update => {
-    if (update.type === 'device') setModelNote(update.device === 'webgpu' ? 'Inizializzazione WebGPU…' : 'Inizializzazione CPU…');
+  let fallback = false;
+  const { device } = await engine.run('prepare', { spec, settings, download }, update => {
+    if (update.type === 'fallback') fallback = true;
+    if (update.type === 'device') {
+      setModelNote(fallback ? 'WebGPU non riuscito. Inizializzazione CPU…'
+        : update.device === 'webgpu' ? 'Inizializzazione WebGPU…' : 'Inizializzazione CPU…');
+    }
     if (update.type === 'progress') {
       const percent = Number.isFinite(update.progress) ? ` · ${Math.round(update.progress)}%` : '';
       setModelNote(`${update.file}${percent}`);
@@ -196,6 +201,7 @@ async function prepareModel(spec, download, chat) {
   if (result !== spec.id) throw new Error('Impossibile salvare il modello.');
   installed.set(spec.id, spec);
   navigator.storage.persist?.().catch(() => {});
+  return device;
 }
 
 async function installSelected() {
@@ -205,8 +211,8 @@ async function installSelected() {
   setModelNote('Preparazione del modello…');
   taskUpdate({ kind: 'setup' });
   try {
-    await prepareModel(spec, true, chat);
-    setModelNote('Modello pronto per l’uso offline.');
+    const device = await prepareModel(spec, true, chat);
+    setModelNote(`Modello pronto per l’uso offline su ${device === 'webgpu' ? 'WebGPU' : 'CPU'}.`);
   } catch (error) {
     setModelNote(error.name === 'AbortError' ? 'Download interrotto.' : `Download non riuscito. ${error.message}`);
   } finally {
@@ -222,10 +228,10 @@ async function installFromFolder(files) {
   taskUpdate({ kind: 'import' });
   try {
     spec = await importModel(files);
-    await prepareModel(spec, false, chat);
+    const device = await prepareModel(spec, false, chat);
     chat.settings.modelId = spec.id;
     await persist(chat);
-    setModelNote('Modello importato e pronto.');
+    setModelNote(`Modello importato e pronto su ${device === 'webgpu' ? 'WebGPU' : 'CPU'}.`);
   } catch (error) {
     if (spec && !installed.has(spec.id)) await caches.delete(modelCacheName(spec.id));
     setModelNote(`Importazione non riuscita. ${error.message}`);
@@ -301,6 +307,13 @@ async function generateReply() {
   renderTranscript(true);
   try {
     const result = await engine.run('generate', { spec, settings, context }, update => {
+      if (update.type === 'fallback') {
+        reply.text = '';
+        if (chat === current) {
+          notice('WebGPU non riuscito. Riprendo la risposta su CPU.');
+          renderTranscript(true);
+        }
+      }
       if (update.type === 'token') {
         reply.text += update.token;
         if (chat === current) {

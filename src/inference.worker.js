@@ -1,12 +1,17 @@
 import {
-  AutoModelForCausalLM, AutoModelForVision2Seq, AutoProcessor, AutoTokenizer,
-  RawImage, TextStreamer, env,
+  AutoModelForCausalLM, AutoModelForImageTextToText, AutoProcessor, AutoTokenizer,
+  Gemma4ForConditionalGeneration, Gemma4Processor, RawImage, TextStreamer, env,
 } from '@huggingface/transformers';
+import { catalogGemma4Profile } from './gemma4.js';
 import { localModelPath, modelCacheName } from './storage.js';
 
 env.localModelPath = localModelPath;
 env.useCustomCache = true;
-env.backends.onnx.wasm.wasmPaths = new URL('/runtime/', self.location.origin).href;
+env.useWasmCache = false;
+env.backends.onnx.wasm.wasmPaths = {
+  mjs: new URL('/runtime/ort-wasm-simd-threaded.asyncify.mjs', self.location.origin).href,
+  wasm: new URL('/runtime/ort-wasm-simd-threaded.asyncify.wasm', self.location.origin).href,
+};
 env.backends.onnx.wasm.numThreads = self.crossOriginIsolated
   ? Math.max(1, Math.min(4, self.navigator.hardwareConcurrency ?? 1))
   : 1;
@@ -25,6 +30,8 @@ async function getEngine(spec, device, download, emit) {
   env.allowLocalModels = !download;
   env.allowRemoteModels = download;
   const cache = await caches.open(modelCacheName(spec.id));
+  const gemma4 = spec.architecture === 'gemma4';
+  const profile = gemma4 && spec.source !== 'local' ? await catalogGemma4Profile(spec, cache, download) : spec;
   let writeError;
   env.customCache = {
     match: key => cache.match(key),
@@ -38,16 +45,20 @@ async function getEngine(spec, device, download, emit) {
     },
   };
   const options = {
-    dtype: spec.dtype,
+    dtype: profile.dtype,
     device,
+    revision: profile.revision,
+    use_external_data_format: profile.externalData,
     local_files_only: !download,
     progress_callback: ({ status, file, progress }) => {
       if (status === 'progress' || status === 'initiate') emit('progress', { file, progress });
     },
   };
   const vision = spec.kind === 'vision';
-  const tokenizerOrProcessor = await (vision ? AutoProcessor : AutoTokenizer).from_pretrained(spec.id, options);
-  const model = await (vision ? AutoModelForVision2Seq : AutoModelForCausalLM).from_pretrained(spec.id, options);
+  const Processor = gemma4 ? Gemma4Processor : vision ? AutoProcessor : AutoTokenizer;
+  const Model = gemma4 ? Gemma4ForConditionalGeneration : vision ? AutoModelForImageTextToText : AutoModelForCausalLM;
+  const tokenizerOrProcessor = await Processor.from_pretrained(spec.id, options);
+  const model = await Model.from_pretrained(spec.id, options);
   if (writeError) {
     await model.dispose();
     throw new Error('Impossibile salvare tutti i file del modello. Controlla lo spazio disponibile nel browser.');
@@ -73,9 +84,14 @@ async function generate(engine, spec, settings, context, emit) {
     last.content[0].text = [instruction, last.content[0].text].filter(Boolean).join('\n\n');
     last.content.unshift(...images.map(() => ({ type: 'image' })));
     const prompt = tokenizerOrProcessor.apply_chat_template(chat, { add_generation_prompt: true, tokenize: false });
-    inputs = images.length
-      ? await tokenizerOrProcessor(prompt, await Promise.all(images.map(blob => RawImage.fromBlob(blob))))
-      : tokenizer(prompt, { add_special_tokens: false });
+    const rawImages = images.length ? await Promise.all(images.map(blob => RawImage.fromBlob(blob))) : null;
+    if (spec.architecture === 'gemma4') {
+      inputs = await tokenizerOrProcessor(prompt, rawImages, null, { add_special_tokens: false });
+    } else {
+      inputs = rawImages
+        ? await tokenizerOrProcessor(prompt, rawImages)
+        : tokenizer(prompt, { add_special_tokens: false });
+    }
   } else {
     if (images.length) throw new Error('Seleziona un modello con supporto immagini.');
     const chat = instruction ? [{ role: 'system', content: instruction }, ...transcript] : transcript;
@@ -127,18 +143,9 @@ self.addEventListener('message', async ({ data }) => {
       if (!adapter && device === 'webgpu') throw new Error('WebGPU non è disponibile. Seleziona Auto o CPU.');
       device = adapter ? 'webgpu' : 'wasm';
     }
-    // GPU initialization can fail on an otherwise available adapter. Retrying
-    // session creation with CPU is safe before any generation has started.
-    try {
-      emit('device', { device });
-      await getEngine(spec, device, download, emit);
-    } catch (error) {
-      if (device !== 'webgpu' || settings.device !== 'auto') throw error;
-      device = 'wasm';
-      emit('device', { device });
-      await getEngine(spec, device, download, emit);
-    }
-    const text = action === 'generate' ? await generate(loaded, spec, settings, context, emit) : undefined;
+    emit('device', { device });
+    const engine = await getEngine(spec, device, download, emit);
+    const text = action === 'generate' ? await generate(engine, spec, settings, context, emit) : undefined;
     emit('done', { text, device });
   } catch (error) {
     emit('error', { message: error.message || String(error) });

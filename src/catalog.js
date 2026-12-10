@@ -7,6 +7,13 @@ export const catalog = [
     description: 'Modello compatto per conversazioni, scrittura e documenti con testo. Funziona anche su CPU.',
   },
   {
+    id: 'onnx-community/gemma-4-E2B-it-ONNX',
+    name: 'Gemma 4 · E2B Q4',
+    kind: 'vision',
+    architecture: 'gemma4',
+    description: 'Modello per testo e immagini con decoder a 4 bit. In modalità Auto prova WebGPU e può ripartire su CPU con gli stessi pesi.',
+  },
+  {
     id: 'onnx-community/SmolVLM-256M-Instruct',
     name: 'SmolVLM · 256M',
     kind: 'vision',

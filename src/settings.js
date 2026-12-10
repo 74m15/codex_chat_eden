@@ -30,7 +30,7 @@ export function settingsView(settings, models, installed, task, note) {
       </div>
       <p class="setting-description" id="model-feedback" role="status">${escape(note || (ready ? '' : 'Il download iniziale richiede Internet. I file vengono salvati in questo browser.'))}</p>
       <div class="setting-field">
-        ${label('choose-device', 'Esecuzione', 'Auto prova WebGPU e usa la CPU se l’accelerazione non è disponibile o non si inizializza. CPU usa WebAssembly ed è generalmente più lenta.')}
+        ${label('choose-device', 'Esecuzione', 'Auto prova WebGPU e riparte su CPU se la GPU è assente o l’elaborazione fallisce. CPU usa WebAssembly ed è generalmente più lenta. Se scegli WebGPU, gli errori GPU vengono mostrati direttamente.')}
         <select id="choose-device" data-setting="device">${[
           option('auto', 'Auto · WebGPU o CPU', settings.device), option('webgpu', 'WebGPU', settings.device), option('wasm', 'CPU · WebAssembly', settings.device),
         ].join('')}</select>

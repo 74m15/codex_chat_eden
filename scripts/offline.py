@@ -9,9 +9,9 @@ dist = root / "dist"
 runtime = root / "node_modules" / "onnxruntime-web" / "dist"
 wasm = dist / "runtime"
 wasm.mkdir(exist_ok=True)
-for path in runtime.glob("ort-wasm-simd-threaded*"):
-    if path.suffix in {".wasm", ".mjs"}:
-        copy2(path, wasm / path.name)
+for suffix in (".mjs", ".wasm"):
+    path = runtime / f"ort-wasm-simd-threaded.asyncify{suffix}"
+    copy2(path, wasm / path.name)
 for folder in ("cmaps", "standard_fonts", "wasm"):
     source = root / "node_modules" / "pdfjs-dist" / folder
     if source.is_dir():
