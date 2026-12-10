@@ -22,6 +22,12 @@ let modelNote = '';
 let storageAvailable = true;
 let attachmentsInProgress = false;
 
+const deviceLabel = {
+  'webnn-npu': 'profilo NPU ibrido',
+  webgpu: 'WebGPU',
+  wasm: 'CPU',
+};
+
 function newConversation() {
   return {
     id: crypto.randomUUID(),
@@ -190,7 +196,7 @@ async function prepareModel(spec, download, chat) {
     if (update.type === 'fallback') fallback = true;
     if (update.type === 'device') {
       setModelNote(fallback ? 'WebGPU non riuscito. Inizializzazione CPU…'
-        : update.device === 'webgpu' ? 'Inizializzazione WebGPU…' : 'Inizializzazione CPU…');
+        : `Inizializzazione ${deviceLabel[update.device] ?? update.device}…`);
     }
     if (update.type === 'progress') {
       const percent = Number.isFinite(update.progress) ? ` · ${Math.round(update.progress)}%` : '';
@@ -212,7 +218,7 @@ async function installSelected() {
   taskUpdate({ kind: 'setup' });
   try {
     const device = await prepareModel(spec, true, chat);
-    setModelNote(`Modello pronto per l’uso offline su ${device === 'webgpu' ? 'WebGPU' : 'CPU'}.`);
+    setModelNote(`Modello pronto per l’uso offline su ${deviceLabel[device] ?? device}.`);
   } catch (error) {
     setModelNote(error.name === 'AbortError' ? 'Download interrotto.' : `Download non riuscito. ${error.message}`);
   } finally {
@@ -231,7 +237,7 @@ async function installFromFolder(files) {
     const device = await prepareModel(spec, false, chat);
     chat.settings.modelId = spec.id;
     await persist(chat);
-    setModelNote(`Modello importato e pronto su ${device === 'webgpu' ? 'WebGPU' : 'CPU'}.`);
+    setModelNote(`Modello importato e pronto su ${deviceLabel[device] ?? device}.`);
   } catch (error) {
     if (spec && !installed.has(spec.id)) await caches.delete(modelCacheName(spec.id));
     setModelNote(`Importazione non riuscita. ${error.message}`);

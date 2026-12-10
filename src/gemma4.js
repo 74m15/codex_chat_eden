@@ -8,6 +8,19 @@ const SESSION_DTYPES = [
   ['fp32', ''],
 ];
 
+export function gemma4Devices(device, dtype) {
+  if (device !== 'webnn-npu') return device;
+
+  // The WebNN and WASM providers in the browser build lack the
+  // GatherBlockQuantized kernel used by quantized embeddings.
+  return {
+    embed_tokens: dtype.embed_tokens === 'fp32' ? 'wasm' : 'webgpu',
+    decoder_model_merged: device,
+    vision_encoder: device,
+    audio_encoder: 'wasm',
+  };
+}
+
 export function gemma4Profile(files) {
   const paths = new Set(files);
   const dtype = {};

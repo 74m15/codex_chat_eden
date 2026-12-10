@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EdenEngine } from '../src/engine.js';
-import { gemma4Profile } from '../src/gemma4.js';
+import { gemma4Devices, gemma4Profile } from '../src/gemma4.js';
 
 const files = [
   'onnx/decoder_model_merged_q4.onnx',
@@ -19,6 +19,22 @@ test('Gemma 4 picks a Q4 decoder and shares its data shards across devices', () 
   });
   assert.throws(() => gemma4Profile(files.slice(1)), /decoder_model_merged_q4/);
   assert.throws(() => gemma4Profile(files.filter(file => file !== files[1])), /Dati ONNX mancanti/);
+});
+
+test('Gemma 4 keeps quantized embeddings off the WebNN provider', () => {
+  const { dtype } = gemma4Profile(files);
+  const devices = {
+    embed_tokens: 'webgpu',
+    decoder_model_merged: 'webnn-npu',
+    vision_encoder: 'webnn-npu',
+    audio_encoder: 'wasm',
+  };
+  assert.deepEqual(gemma4Devices('webnn-npu', dtype), devices);
+  assert.deepEqual(gemma4Devices('webnn-npu', { ...dtype, embed_tokens: 'fp32' }), {
+    ...devices, embed_tokens: 'wasm',
+  });
+  assert.equal(gemma4Devices('webgpu', dtype), 'webgpu');
+  assert.equal(gemma4Devices('wasm', dtype), 'wasm');
 });
 
 function useMockWorkers(t) {

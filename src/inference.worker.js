@@ -2,7 +2,7 @@ import {
   AutoModelForCausalLM, AutoModelForImageTextToText, AutoProcessor, AutoTokenizer,
   Gemma4ForConditionalGeneration, Gemma4Processor, RawImage, TextStreamer, env,
 } from '@huggingface/transformers';
-import { catalogGemma4Profile } from './gemma4.js';
+import { catalogGemma4Profile, gemma4Devices } from './gemma4.js';
 import { localModelPath, modelCacheName } from './storage.js';
 
 env.localModelPath = localModelPath;
@@ -19,6 +19,15 @@ env.backends.onnx.wasm.numThreads = self.crossOriginIsolated
 let loaded;
 let busy = false;
 
+async function hasWebGPU() {
+  try {
+    return Boolean(await self.navigator.gpu?.requestAdapter());
+  } catch {
+    // Chromium may expose WebGPU while the current driver blocks access.
+    return false;
+  }
+}
+
 async function getEngine(spec, device, download, emit) {
   const key = `${spec.id}:${device}`;
   if (loaded?.key === key && !download) return loaded;
@@ -32,6 +41,10 @@ async function getEngine(spec, device, download, emit) {
   const cache = await caches.open(modelCacheName(spec.id));
   const gemma4 = spec.architecture === 'gemma4';
   const profile = gemma4 && spec.source !== 'local' ? await catalogGemma4Profile(spec, cache, download) : spec;
+  const devices = gemma4 ? gemma4Devices(device, profile.dtype) : device;
+  if (devices.embed_tokens === 'webgpu' && !(await hasWebGPU())) {
+    throw new Error('Il profilo NPU di Gemma 4 richiede WebGPU per gli embedding quantizzati. Verifica WebGPU o importa la sola variante FP32 degli embedding (embed_tokens.onnx).');
+  }
   let writeError;
   env.customCache = {
     match: key => cache.match(key),
@@ -46,7 +59,7 @@ async function getEngine(spec, device, download, emit) {
   };
   const options = {
     dtype: profile.dtype,
-    device,
+    device: devices,
     revision: profile.revision,
     use_external_data_format: profile.externalData,
     local_files_only: !download,
@@ -134,14 +147,12 @@ self.addEventListener('message', async ({ data }) => {
     if (!['prepare', 'generate'].includes(action)) throw new Error('Operazione sconosciuta.');
     let device = settings.device;
     if (device === 'auto' || device === 'webgpu') {
-      let adapter;
-      try {
-        adapter = await self.navigator.gpu?.requestAdapter();
-      } catch {
-        // Chromium may expose WebGPU while the current driver blocks access.
-      }
-      if (!adapter && device === 'webgpu') throw new Error('WebGPU non è disponibile. Seleziona Auto o CPU.');
-      device = adapter ? 'webgpu' : 'wasm';
+      const available = await hasWebGPU();
+      if (!available && device === 'webgpu') throw new Error('WebGPU non è disponibile. Seleziona Auto o CPU.');
+      device = available ? 'webgpu' : 'wasm';
+    }
+    if (device === 'webnn-npu' && !self.navigator.ml) {
+      throw new Error('WebNN non è disponibile in questo browser. Verifica le impostazioni di Chrome o scegli un altro dispositivo.');
     }
     emit('device', { device });
     const engine = await getEngine(spec, device, download, emit);

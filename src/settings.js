@@ -10,6 +10,7 @@ export function settingsView(settings, models, installed, task, note) {
   const ready = installed.has(active?.id);
   const busy = Boolean(task);
   const disabled = busy ? ' disabled' : '';
+  const showNpu = settings.device === 'webnn-npu' || (active?.architecture === 'gemma4' && Boolean(navigator.ml));
   return `
     <div class="settings-section">
       <div class="section-title">${icon('cpu')}<h3>Motore AI</h3>${help('Transformers.js esegue modelli ONNX in un worker del browser. Il server Python distribuisce l’app e non riceve i messaggi.')}</div>
@@ -30,9 +31,10 @@ export function settingsView(settings, models, installed, task, note) {
       </div>
       <p class="setting-description" id="model-feedback" role="status">${escape(note || (ready ? '' : 'Il download iniziale richiede Internet. I file vengono salvati in questo browser.'))}</p>
       <div class="setting-field">
-        ${label('choose-device', 'Esecuzione', 'Auto prova WebGPU e riparte su CPU se la GPU è assente o l’elaborazione fallisce. CPU usa WebAssembly ed è generalmente più lenta. Se scegli WebGPU, gli errori GPU vengono mostrati direttamente.')}
+        ${label('choose-device', 'Esecuzione', 'Auto prova WebGPU e riparte su CPU se la GPU è assente o l’elaborazione fallisce. La modalità sperimentale NPU usa WebNN per il decoder e la visione di Gemma 4, WebGPU per gli embedding quantizzati e CPU per la sessione audio.')}
         <select id="choose-device" data-setting="device">${[
           option('auto', 'Auto · WebGPU o CPU', settings.device), option('webgpu', 'WebGPU', settings.device), option('wasm', 'CPU · WebAssembly', settings.device),
+          showNpu ? option('webnn-npu', 'NPU · WebNN ibrido (sperimentale)', settings.device) : '',
         ].join('')}</select>
       </div>
     </div>
