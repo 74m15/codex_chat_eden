@@ -1,0 +1,19 @@
+{
+  "name": "eden-local-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build && python scripts/offline.py"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "^5.2.0",
+    "@fontsource-variable/space-grotesk": "^5.2.0",
+    "@huggingface/transformers": "3.8.1",
+    "lucide-static": "0.468.0",
+    "pdfjs-dist": "5.4.624"
+  },
+  "devDependencies": {
+    "vite": "^6.4.0"
+  }
+}
