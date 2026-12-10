@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EdenEngine } from '../src/engine.js';
-import { gemma4Devices, gemma4Profile } from '../src/gemma4.js';
+import { gemma4Profile, gemma4SessionOptions } from '../src/gemma4.js';
 
 const files = [
   'onnx/decoder_model_merged_q4.onnx',
@@ -21,23 +21,28 @@ test('Gemma 4 picks a Q4 decoder and shares its data shards across devices', () 
   assert.throws(() => gemma4Profile(files.filter(file => file !== files[1])), /Dati ONNX mancanti/);
 });
 
-test('Gemma 4 keeps quantized embeddings off the WebNN provider', () => {
+test('Gemma 4 makes WebGPU available in every NPU session', () => {
   const { dtype } = gemma4Profile(files);
-  const devices = {
-    embed_tokens: 'webgpu',
-    decoder_model_merged: 'webnn-npu',
-    vision_encoder: 'webnn-npu',
-    audio_encoder: 'wasm',
-  };
-  assert.deepEqual(gemma4Devices('webnn-npu', dtype), devices);
-  assert.deepEqual(gemma4Devices('webnn-npu', { ...dtype, embed_tokens: 'fp32' }), {
-    ...devices, embed_tokens: 'wasm',
+  assert.deepEqual(gemma4SessionOptions('webnn-npu', dtype, true), {
+    device: 'webnn-npu',
+    session_options: {
+      executionProviders: [{ name: 'webnn', deviceType: 'npu' }, 'webgpu'],
+    },
   });
-  assert.equal(gemma4Devices('webgpu', dtype), 'webgpu');
-  assert.equal(gemma4Devices('wasm', dtype), 'wasm');
+  assert.throws(() => gemma4SessionOptions('webnn-npu', dtype, false), /richiede WebGPU/);
+  assert.deepEqual(gemma4SessionOptions('webnn-npu', { ...dtype, embed_tokens: 'fp32' }, false), {
+    device: {
+      embed_tokens: 'wasm',
+      decoder_model_merged: 'webnn-npu',
+      vision_encoder: 'webnn-npu',
+      audio_encoder: 'wasm',
+    },
+  });
+  assert.deepEqual(gemma4SessionOptions('webgpu', dtype, true), { device: 'webgpu' });
+  assert.deepEqual(gemma4SessionOptions('wasm', dtype, false), { device: 'wasm' });
 });
 
-function useMockWorkers(t) {
+function useMockWorkers(t, npuRetry = false) {
   const calls = [];
   const previous = globalThis.Worker;
   globalThis.Worker = class extends EventTarget {
@@ -48,10 +53,14 @@ function useMockWorkers(t) {
       queueMicrotask(() => {
         if (this.terminated) return;
         const emit = data => this.dispatchEvent(new MessageEvent('message', { data: { id, ...data } }));
-        if (settings.device === 'wasm') {
-          emit({ type: 'device', device: 'wasm' });
-          emit({ type: 'token', token: 'Risposta CPU' });
-          emit({ type: 'done', device: 'wasm', text: 'Risposta CPU' });
+        if (settings.device === 'webnn-npu') {
+          emit({ type: 'device', device: 'webnn-npu' });
+          emit({ type: 'error', message: "Provider type for GatherBlockQuantized node with name 'node_embedding_Quant' is not set." });
+        } else if (settings.device === 'wasm' || (npuRetry && settings.device === 'webgpu')) {
+          const text = settings.device === 'wasm' ? 'Risposta CPU' : 'Risposta GPU';
+          emit({ type: 'device', device: settings.device });
+          emit({ type: 'token', token: text });
+          emit({ type: 'done', device: settings.device, text });
         } else {
           emit({ type: 'device', device: 'webgpu' });
           emit({ type: 'token', token: 'Token GPU parziale' });
@@ -99,4 +108,23 @@ test('A request explicitly configured for WebGPU surfaces the GPU error', async 
   }), /GPU device lost/);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].worker.terminated, true);
+});
+
+test('A Gemma 4 NPU provider error can recover on WebGPU with the same model', async t => {
+  const calls = useMockWorkers(t, true);
+  const engine = new EdenEngine();
+  const updates = [];
+  const request = { spec: { id: 'gemma4', architecture: 'gemma4' }, settings: { device: 'webnn-npu' } };
+
+  const result = await engine.run('generate', request, update => updates.push(update));
+  assert.equal(result.text, 'Risposta GPU');
+  assert.deepEqual(updates.find(update => update.type === 'fallback'), { type: 'fallback', device: 'webgpu' });
+  assert.deepEqual(calls.map(call => call.device), ['webnn-npu', 'webgpu']);
+  assert.equal(calls[0].worker.terminated, true);
+
+  await engine.run('generate', request);
+  assert.equal(calls[2].device, 'webgpu');
+  assert.equal(calls[2].worker, calls[1].worker);
+  assert.equal(request.settings.device, 'webnn-npu');
+  engine.stop();
 });

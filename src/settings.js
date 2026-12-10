@@ -31,7 +31,7 @@ export function settingsView(settings, models, installed, task, note) {
       </div>
       <p class="setting-description" id="model-feedback" role="status">${escape(note || (ready ? '' : 'Il download iniziale richiede Internet. I file vengono salvati in questo browser.'))}</p>
       <div class="setting-field">
-        ${label('choose-device', 'Esecuzione', 'Auto prova WebGPU e riparte su CPU se la GPU è assente o l’elaborazione fallisce. La modalità sperimentale NPU usa WebNN per il decoder e la visione di Gemma 4, WebGPU per gli embedding quantizzati e CPU per la sessione audio.')}
+        ${label('choose-device', 'Esecuzione', 'Auto prova WebGPU e riparte su CPU se la GPU è assente o l’elaborazione fallisce. In modalità NPU, Gemma 4 prova WebNN e usa WebGPU per le operazioni incompatibili, come GatherBlockQuantized.')}
         <select id="choose-device" data-setting="device">${[
           option('auto', 'Auto · WebGPU o CPU', settings.device), option('webgpu', 'WebGPU', settings.device), option('wasm', 'CPU · WebAssembly', settings.device),
           showNpu ? option('webnn-npu', 'NPU · WebNN ibrido (sperimentale)', settings.device) : '',

@@ -27,6 +27,9 @@ const deviceLabel = {
   webgpu: 'WebGPU',
   wasm: 'CPU',
 };
+const fallbackNote = device => device === 'webgpu'
+  ? 'WebNN incompatibile con questa sessione. Eden riprova su WebGPU.'
+  : 'WebGPU non riuscito. Eden riprova su CPU.';
 
 function newConversation() {
   return {
@@ -191,11 +194,11 @@ async function addAttachments(files) {
 
 async function prepareModel(spec, download, chat) {
   const settings = { ...chat.settings };
-  let fallback = false;
+  let fallback;
   const { device } = await engine.run('prepare', { spec, settings, download }, update => {
-    if (update.type === 'fallback') fallback = true;
+    if (update.type === 'fallback') fallback = update.device;
     if (update.type === 'device') {
-      setModelNote(fallback ? 'WebGPU non riuscito. Inizializzazione CPU…'
+      setModelNote(fallback ? fallbackNote(fallback)
         : `Inizializzazione ${deviceLabel[update.device] ?? update.device}…`);
     }
     if (update.type === 'progress') {
@@ -316,7 +319,7 @@ async function generateReply() {
       if (update.type === 'fallback') {
         reply.text = '';
         if (chat === current) {
-          notice('WebGPU non riuscito. Riprendo la risposta su CPU.');
+          notice(fallbackNote(update.device));
           renderTranscript(true);
         }
       }

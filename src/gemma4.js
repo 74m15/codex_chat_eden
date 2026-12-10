@@ -8,16 +8,29 @@ const SESSION_DTYPES = [
   ['fp32', ''],
 ];
 
-export function gemma4Devices(device, dtype) {
-  if (device !== 'webnn-npu') return device;
+export function gemma4SessionOptions(device, dtype, gpuAvailable) {
+  if (device !== 'webnn-npu') return { device };
 
-  // The WebNN and WASM providers in the browser build lack the
-  // GatherBlockQuantized kernel used by quantized embeddings.
+  // GatherBlockQuantized can occur in any graph, including the decoder. Give
+  // each session access to WebGPU after WebNN partitions the supported nodes.
+  if (gpuAvailable) {
+    return {
+      device,
+      session_options: {
+        executionProviders: [{ name: 'webnn', deviceType: 'npu' }, 'webgpu'],
+      },
+    };
+  }
+  if (dtype.embed_tokens !== 'fp32') {
+    throw new Error('Il profilo NPU di Gemma 4 richiede WebGPU per gli embedding quantizzati. Verifica WebGPU o importa la sola variante FP32 degli embedding (embed_tokens.onnx).');
+  }
   return {
-    embed_tokens: dtype.embed_tokens === 'fp32' ? 'wasm' : 'webgpu',
-    decoder_model_merged: device,
-    vision_encoder: device,
-    audio_encoder: 'wasm',
+    device: {
+      embed_tokens: 'wasm',
+      decoder_model_merged: device,
+      vision_encoder: device,
+      audio_encoder: 'wasm',
+    },
   };
 }
 
